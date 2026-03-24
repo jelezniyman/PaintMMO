@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>PaintMMO</title>
+    <style>
+        body { 
+            margin: 0; overflow: hidden; 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; 
+            background: linear-gradient(-45deg, #ff9a9e, #fecfef, #a1c4fd, #c2e9fb);
+            background-size: 400% 400%; animation: gradientBG 15s ease infinite;
+            /* Отключаем выделение текста и системные меню по долгому тапу */
+            user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+        }
+
+        @keyframes gradientBG { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+        canvas { display: block; }
+        
+        #chatInput {
+            position: absolute; display: none; padding: 8px 15px; border-radius: 20px;
+            border: 1px solid rgba(0,0,0,0.1); font-size: 16px; /* 16px предотвращает автозум инпута на iOS */
+            outline: none; box-shadow: 0 4px 15px rgba(0,0,0,0.1); transform: translate(-50%, -100%); 
+            z-index: 10; background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(5px);
+            width: 200px; max-width: 80vw;
+        }
+
+        #chatButton {
+            position: absolute; bottom: 20px; right: 20px;
+            background: rgba(255, 255, 255, 0.8); backdrop-filter: blur(10px);
+            border: 1px solid rgba(0,0,0,0.1); border-radius: 25px;
+            padding: 10px 20px; font-size: 15px; cursor: pointer;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.15); z-index: 15;
+            color: #333; font-weight: 600; transition: all 0.2s ease;
+        }
+
+        .mac-window {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.85); border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.3); z-index: 20;
+            display: flex; flex-direction: column; overflow: hidden; 
+            border: 1px solid rgba(255,255,255,0.5); backdrop-filter: blur(20px);
+        }
+
+        /* Адаптивные размеры для окон */
+        #welcomeWindow { width: 90%; max-width: 450px; text-align: center; }
+        .welcome-content { padding: 25px 20px; color: #444; font-size: 14px; line-height: 1.5; }
+        .welcome-content h2 { margin-top: 0; color: #111; font-size: 22px; }
+        .welcome-content p { margin-bottom: 12px; }
+        .welcome-content .highlight { font-size: 16px; font-weight: bold; color: #ff5f56; }
+        
+        #startBtn {
+            margin-top: 10px; padding: 12px 35px; border: none; border-radius: 8px;
+            background: #007aff; color: white; font-size: 16px; font-weight: bold;
+            cursor: pointer; box-shadow: 0 4px 15px rgba(0,122,255,0.3);
+        }
+
+        #drawingTablet { width: 95%; max-width: 800px; height: 80%; max-height: 600px; display: none; }
+        
+        .mac-header {
+            height: 38px; background: rgba(230, 230, 230, 0.8); display: flex; align-items: center; 
+            padding: 0 15px; border-bottom: 1px solid #d1d1d1; flex-shrink: 0;
+        }
+        .mac-btn { width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; cursor: pointer; }
+        .close-btn { background: #ff5f56; }
+        .min-btn { background: #ffbd2e; }
+        .max-btn { background: #27c93f; }
+        .header-title { flex-grow: 1; text-align: center; font-size: 13px; color: #555; font-weight: 600; margin-left: -50px;}
+        
+        /* touch-action: none отключает скролл экрана при рисовании на планшете */
+        #drawCanvas { width: 100%; height: 100%; cursor: crosshair; background: #ffffff; touch-action: none; }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+<button id="chatButton">💬 Чат (Y)</button>
+<input type="text" id="chatInput" placeholder="Сообщение..." autocomplete="off">
+
+<div id="welcomeWindow" class="mac-window">
+    <div class="mac-header">
+        <div class="mac-btn close-btn" id="closeWelcomeBtn"></div>
+        <div class="mac-btn min-btn"></div>
+        <div class="mac-btn max-btn"></div>
+        <div class="header-title">Приветствие.app</div>
+    </div>
+    <div class="welcome-content">
+        <h2>Здарова, чел! 👋</h2>
+        <p>Здесь ты полный аноним, можешь ходить куда захочешь (просто нажми или тапни куда идти).</p>
+        <p>Можешь писать сообщения, нажав на кнопку внизу.</p>
+        <p>Но самое крутое в центре — это иконка с красками. Это <strong>общая доска</strong>.</p>
+        <p class="highlight">Развлекайся!</p>
+        <button id="startBtn">Погнали!</button>
+    </div>
+</div>
+
+<div id="drawingTablet" class="mac-window">
+    <div class="mac-header">
+        <div class="mac-btn close-btn" id="closeTablet"></div>
+        <div class="mac-btn min-btn"></div>
+        <div class="mac-btn max-btn"></div>
+        <div class="header-title">Графический планшет.app</div>
+    </div>
+    <canvas id="drawCanvas" width="800" height="600"></canvas>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+    const socket = io();
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    let players = {};
+    let myId = null;
+    let targetX = canvas.width / 2;
+    let targetY = canvas.height / 2;
+
+    const brushObj = { x: canvas.width / 2, y: canvas.height / 2 };
+
+    socket.on('init', (data) => {
+        myId = data.id;
+        players = data.players;
+        targetX = players[myId].x; targetY = players[myId].y;
+        data.drawingHistory.forEach(line => drawLine(line.x0, line.y0, line.x1, line.y1));
+    });
+    socket.on('playerJoined', (data) => players[data.id] = data.player);
+    socket.on('playerMoved', (data) => {
+        if(players[data.id]) { 
+            players[data.id].targetX = data.x; players[data.id].targetY = data.y; 
+            players[data.id].isMoving = true;
+            clearTimeout(players[data.id].moveTimer);
+            players[data.id].moveTimer = setTimeout(() => players[data.id].isMoving = false, 100);
+        }
+    });
+    socket.on('playerLeft', (id) => delete players[id]);
+    socket.on('playerChat', (data) => { if(players[data.id]) players[data.id].message = data.text; });
+
+    // --- УПРАВЛЕНИЕ (Универсальное: Мышь + Touch) ---
+    function handleMoveAction(x, y) {
+        if(document.getElementById('welcomeWindow').style.display !== 'none' || 
+           document.getElementById('drawingTablet').style.display === 'flex') return;
+
+        targetX = x; targetY = y;
+        
+        const distToBrush = Math.hypot(players[myId].x - brushObj.x, players[myId].y - brushObj.y);
+        const clickDistToBrush = Math.hypot(x - brushObj.x, y - brushObj.y);
+        
+        if (distToBrush < 120 && clickDistToBrush < 80) {
+            document.getElementById('drawingTablet').style.display = 'flex';
+            targetX = players[myId].x; targetY = players[myId].y;
+        }
+    }
+
+    canvas.addEventListener('mousedown', (e) => handleMoveAction(e.clientX, e.clientY));
+    canvas.addEventListener('touchstart', (e) => {
+        if(e.target === canvas) e.preventDefault(); // Предотвращаем скролл
+        handleMoveAction(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+
+    // --- ИНТЕРФЕЙС И ЧАТ ---
+    const chatInput = document.getElementById('chatInput');
+    function openChat() {
+        if (!myId || !players[myId]) return;
+        chatInput.style.display = 'block';
+        chatInput.style.left = `${Math.min(Math.max(players[myId].x, 100), canvas.width - 100)}px`;
+        chatInput.style.top = `${Math.max(players[myId].y - 80, 50)}px`;
+        chatInput.value = ''; chatInput.focus();
+    }
+
+    const welcomeWindow = document.getElementById('welcomeWindow');
+    const closeWelcome = () => welcomeWindow.style.display = 'none';
+    document.getElementById('startBtn').addEventListener('click', closeWelcome);
+    document.getElementById('closeWelcomeBtn').addEventListener('click', closeWelcome);
+
+    // Блокируем всплытие событий на окнах
+    ['mousedown', 'touchstart'].forEach(evt => {
+        welcomeWindow.addEventListener(evt, e => e.stopPropagation());
+        document.getElementById('drawingTablet').addEventListener(evt, e => e.stopPropagation());
+        document.getElementById('chatButton').addEventListener(evt, e => e.stopPropagation());
+    });
+    
+    document.getElementById('chatButton').addEventListener('click', openChat);
+
+    window.addEventListener('keydown', (e) => {
+        if (e.key.toLowerCase() === 'y' && document.activeElement !== chatInput) { e.preventDefault(); openChat(); }
+        if (e.key === 'Enter' && document.activeElement === chatInput) {
+            if (chatInput.value.trim() !== '') socket.emit('chat', chatInput.value.trim());
+            chatInput.style.display = 'none'; chatInput.blur();
+        }
+        if (e.key === 'Escape' && document.activeElement === chatInput) { chatInput.style.display = 'none'; chatInput.blur(); }
+    });
+
+    // --- ОТРИСОВКА ---
+    function drawStickman(x, y, isMoving) {
+        const time = Date.now() / 150;
+        const swing = isMoving ? Math.sin(time) * 12 : 0;
+        ctx.strokeStyle = '#333'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(x, y - 10); ctx.lineTo(x, y + 15); ctx.stroke(); 
+        ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x - 12 + swing, y + 10); ctx.moveTo(x, y - 5); ctx.lineTo(x + 12 - swing, y + 10); ctx.stroke(); 
+        ctx.beginPath(); ctx.moveTo(x, y + 15); ctx.lineTo(x - 10 + swing, y + 35); ctx.moveTo(x, y + 15); ctx.lineTo(x + 10 - swing, y + 35); ctx.stroke(); 
+        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y - 22, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    function drawMacOSFolder() {
+        const padding = Math.min(60, canvas.width * 0.05); const radius = 15;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.6)'; ctx.beginPath();
+        ctx.roundRect(padding, padding, canvas.width - padding*2, canvas.height - padding*2, radius); ctx.fill();
+        ctx.fillStyle = 'rgba(240, 240, 240, 0.8)'; ctx.beginPath();
+        ctx.roundRect(padding, padding, canvas.width - padding*2, 38, [radius, radius, 0, 0]); ctx.fill();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.1)'; ctx.fillRect(padding, padding + 38, canvas.width - padding*2, 1);
+        ctx.fillStyle = '#ff5f56'; ctx.beginPath(); ctx.arc(padding + 25, padding + 19, 6, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#ffbd2e'; ctx.beginPath(); ctx.arc(padding + 45, padding + 19, 6, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#27c93f'; ctx.beginPath(); ctx.arc(padding + 65, padding + 19, 6, 0, Math.PI*2); ctx.fill();
+    }
+
+    function drawBrush() {
+        const bounce = Math.sin(Date.now() / 200) * 8;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'; ctx.beginPath(); ctx.arc(brushObj.x, brushObj.y, 35, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        ctx.font = '35px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('🎨', brushObj.x, brushObj.y + 2);
+        ctx.fillStyle = '#444'; ctx.font = 'bold 16px -apple-system, sans-serif'; ctx.fillText('Рисуй здесь', brushObj.x, brushObj.y - 50);
+        ctx.fillStyle = '#007aff'; ctx.beginPath();
+        const arrowY = brushObj.y - 75 + bounce;
+        ctx.moveTo(brushObj.x, arrowY + 10); ctx.lineTo(brushObj.x - 8, arrowY - 2); ctx.lineTo(brushObj.x - 3, arrowY - 2);
+        ctx.lineTo(brushObj.x - 3, arrowY - 12); ctx.lineTo(brushObj.x + 3, arrowY - 12); ctx.lineTo(brushObj.x + 3, arrowY - 2); ctx.lineTo(brushObj.x + 8, arrowY - 2); ctx.fill();
+    }
+
+    function gameLoop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawMacOSFolder(); drawBrush();
+
+        if (myId && players[myId]) {
+            const dx = targetX - players[myId].x; const dy = targetY - players[myId].y;
+            const dist = Math.hypot(dx, dy);
+            let iAmMoving = false;
+            
+            if (dist > 2) {
+                players[myId].x += (dx / dist) * 3; players[myId].y += (dy / dist) * 3;
+                socket.emit('move', { x: players[myId].x, y: players[myId].y });
+                iAmMoving = true;
+            }
+
+            for (let id in players) {
+                const p = players[id];
+                if (id !== myId && p.targetX !== undefined) {
+                    p.x += (p.targetX - p.x) * 0.2; p.y += (p.targetY - p.y) * 0.2;
+                }
+                drawStickman(p.x, p.y, id === myId ? iAmMoving : p.isMoving);
+                
+                ctx.fillStyle = '#000'; ctx.font = 'bold 12px "Courier New", monospace'; ctx.textAlign = 'center';
+                const nickW = ctx.measureText(p.nickname).width;
+                ctx.shadowColor = "rgba(0,0,0,0.2)"; ctx.shadowBlur = 4; ctx.shadowOffsetY = 2;
+                ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.roundRect(p.x - nickW/2 - 6, p.y + 40, nickW + 12, 18, 4); ctx.fill();
+                ctx.shadowColor = "transparent"; ctx.strokeStyle = '#333'; ctx.stroke();
+                ctx.fillStyle = '#111'; ctx.fillText(p.nickname, p.x, p.y + 53);
+
+                if (p.message) {
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)'; ctx.font = '14px -apple-system, sans-serif';
+                    const textW = ctx.measureText(p.message).width;
+                    ctx.shadowColor = "rgba(0,0,0,0.15)"; ctx.shadowBlur = 10; ctx.shadowOffsetY = 4;
+                    ctx.beginPath(); ctx.roundRect(p.x - textW/2 - 12, p.y - 75, textW + 24, 30, 15); ctx.fill();
+                    ctx.beginPath(); ctx.moveTo(p.x - 6, p.y - 45); ctx.lineTo(p.x, p.y - 35); ctx.lineTo(p.x + 6, p.y - 45); ctx.fill();
+                    ctx.shadowColor = "transparent"; ctx.fillStyle = '#222'; ctx.fillText(p.message, p.x, p.y - 55);
+                }
+            }
+        }
+        requestAnimationFrame(gameLoop);
+    }
+    gameLoop();
+
+    // --- ПЛАНШЕТ (Универсальный ввод) ---
+    const drawCanvas = document.getElementById('drawCanvas');
+    const dCtx = drawCanvas.getContext('2d');
+    let isDrawing = false; let current = {};
+
+    function drawLine(x0, y0, x1, y1) {
+        dCtx.beginPath(); dCtx.moveTo(x0, y0); dCtx.lineTo(x1, y1);
+        dCtx.strokeStyle = '#222'; dCtx.lineWidth = 3; dCtx.lineCap = 'round'; dCtx.stroke(); dCtx.closePath();
+    }
+
+    // Вычисление правильных координат с учетом изменения размера окна (CSS scale)
+    function getPos(e) {
+        const rect = drawCanvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return {
+            x: (clientX - rect.left) * (drawCanvas.width / rect.width),
+            y: (clientY - rect.top) * (drawCanvas.height / rect.height)
+        };
+    }
+
+    function startDraw(e) { isDrawing = true; current = getPos(e); }
+    function moveDraw(e) {
+        if (!isDrawing) return;
+        const pos = getPos(e);
+        drawLine(current.x, current.y, pos.x, pos.y);
+        socket.emit('draw', { x0: current.x, y0: current.y, x1: pos.x, y1: pos.y });
+        current = pos;
+    }
+    function endDraw() { isDrawing = false; }
+
+    drawCanvas.addEventListener('mousedown', startDraw);
+    drawCanvas.addEventListener('mousemove', moveDraw);
+    drawCanvas.addEventListener('mouseup', endDraw);
+    drawCanvas.addEventListener('mouseout', endDraw);
+
+    drawCanvas.addEventListener('touchstart', (e) => { e.preventDefault(); startDraw(e); }, { passive: false });
+    drawCanvas.addEventListener('touchmove', (e) => { e.preventDefault(); moveDraw(e); }, { passive: false });
+    drawCanvas.addEventListener('touchend', endDraw);
+
+    socket.on('draw', (data) => drawLine(data.x0, data.y0, data.x1, data.y1));
+
+    document.getElementById('closeTablet').addEventListener('click', () => {
+        document.getElementById('drawingTablet').style.display = 'none';
+        if(myId && players[myId]) { targetX = players[myId].x; targetY = players[myId].y; }
+    });
+
+    window.addEventListener('resize', () => {
+        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+        brushObj.x = canvas.width / 2; brushObj.y = canvas.height / 2;
+    });
+</script>
+</body>
+</html>
